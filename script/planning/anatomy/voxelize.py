@@ -1,8 +1,8 @@
-"""Closed surface mesh -> binary mask (SimpleITK image), world-aligned grid.
+"""Closed surface mesh -> binary mask (SimpleITK image), world or CT grid.
 
-Needs VTK (present in the GUI runtime).  The grid is axis-aligned in world
-coordinates with isotropic spacing, so no direction matrix is involved: the
-mesh is already in physical coordinates.
+Needs VTK. The mesh is in physical coordinates. By default the output
+is an isotropic world-aligned grid. Supply a reference image to rasterize
+directly on its voxel centers, including for oblique scans.
 
 The mesh must be closed (watertight).  Run funcs/biomechanics/fea_mesh/
 stl_repair first if needed.
@@ -14,15 +14,27 @@ import numpy as np
 import SimpleITK as sitk
 
 
-def mesh_to_mask(mesh, spacing: float = 0.5, margin: float = 5.0):
+def mesh_to_mask(mesh, spacing: float = 0.5, margin: float = 5.0, *, reference=None):
     import vtk  # noqa: WPS433
     from vtk.util import numpy_support  # noqa: WPS433
 
-    poly = mesh if isinstance(mesh, vtk.vtkPolyData) else mesh  # pyvista is a vtkPolyData
-    b = np.asarray(poly.GetBounds(), dtype=float)
-    lo = b[0::2] - margin
-    hi = b[1::2] + margin
-    dims = (np.ceil((hi - lo) / spacing).astype(int) + 1)
+    if reference is None:
+        poly = mesh
+        b = np.asarray(poly.GetBounds(), dtype=float)
+        lo = b[0::2] - margin
+        hi = b[1::2] + margin
+        dims = np.ceil((hi - lo) / spacing).astype(int) + 1
+    else:
+        from ..coords import CTGeometry
+        geom = CTGeometry.from_sitk(reference)
+        # VTK's stencil is axis aligned. Transform a copy into CT index space.
+        points = vtk.vtkPoints()
+        xyz = numpy_support.vtk_to_numpy(mesh.GetPoints().GetData())
+        points.SetData(numpy_support.numpy_to_vtk(geom.world_to_cindex(xyz), deep=True))
+        poly = vtk.vtkPolyData()
+        poly.ShallowCopy(mesh)
+        poly.SetPoints(points)
+        lo, spacing, dims = np.zeros(3), 1., geom.size
 
     white = vtk.vtkImageData()
     white.SetOrigin(*lo)
@@ -51,6 +63,8 @@ def mesh_to_mask(mesh, spacing: float = 0.5, margin: float = 5.0):
     img = sitk.GetImageFromArray(arr.astype(np.uint8))
     img.SetOrigin(tuple(lo))
     img.SetSpacing((spacing,) * 3)
+    if reference is not None:
+        img.CopyInformation(reference)
     return img
 
 
