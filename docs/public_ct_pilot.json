@@ -1,0 +1,60 @@
+{
+  "selection": "Before running: lexical first matched numeric case at each fixed L1,L3,L5; distinct case keys. First lexical paired LumVBCanSeg case, fixed L3. ZIP directory and __MACOSX entries excluded. No algorithm-based exclusions. Cropped-to-object volumes: peripheral completeness not independently certified.",
+  "sources": {
+    "LumASe": {
+      "doi": "10.5281/zenodo.7181338",
+      "version": "0.1",
+      "mapping": "Numeric mapping inferred from archive geometry: 7 large anterior body, 3 paired posterior bridges with dominant 6-neighbour contacts to body. Release lists structures without numeric lookup. Side assigned by LPS x relative to body centroid."
+    },
+    "LumVBCanSeg": {
+      "doi": "10.5281/zenodo.8181250",
+      "version": "v1",
+      "mapping": "Official release: 1–5 = L1–L5"
+    }
+  },
+  "cases": [
+    {
+      "dataset": "LumASe",
+      "case": "101003571875",
+      "level": "L1",
+      "ct": "LumASe/L1-L5FineSegMix-663case/101003571875_L1.nii.gz",
+      "labels": "LumASe/L1-L5FineSegMix-663case/101003571875_L1_seg.nii.gz",
+      "known_common_space": true,
+      "body_label": 7,
+      "pedicle_label": 3
+    },
+    {
+      "dataset": "LumASe",
+      "case": "101002964255",
+      "level": "L3",
+      "ct": "LumASe/L1-L5FineSegMix-663case/101002964255_L3.nii.gz",
+      "labels": "LumASe/L1-L5FineSegMix-663case/101002964255_L3_seg.nii.gz",
+      "known_common_space": true,
+      "body_label": 7,
+      "pedicle_label": 3
+    },
+    {
+      "dataset": "LumASe",
+      "case": "101002594062",
+      "level": "L5",
+      "ct": "LumASe/L1-L5FineSegMix-663case/101002594062_L5.nii.gz",
+      "labels": "LumASe/L1-L5FineSegMix-663case/101002594062_L5_seg.nii.gz",
+      "known_common_space": true,
+      "body_label": 7,
+      "pedicle_label": 3
+    },
+    {
+      "dataset": "LumVBCanSeg",
+      "case": "101002964255",
+      "level": "L3",
+      "ct": "LumVBCanSeg/Task908/101002964255.nii.gz",
+      "labels": "LumVBCanSeg/Task908/101002964255_seg.nii.gz",
+      "cancellous_label": 3,
+      "known_common_space": true,
+      "whole": "independent_total.nii.gz",
+      "whole_label": 29,
+      "whole_same_space": true,
+      "whole_source": "TotalSegmentator 2.18.0 total --fast --ml on this exact full CT, Dataset297, class 29 vertebrae_L3"
+    }
+  ]
+}

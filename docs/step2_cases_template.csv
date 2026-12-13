@@ -1,0 +1,1 @@
+﻿case_id,screw_id,level,side,ct_path,bone_mask,pose_file,pose_kind,image_basis,body_roi,series_uid,age,sex,label,fused_levels,is_end_vertebra,followup_months,calib_muscle_hu,calib_fat_hu,calib_source

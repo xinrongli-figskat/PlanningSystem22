@@ -1,0 +1,43 @@
+{
+  "feature_baseline": "1.7.2",
+  "selection": "fixed LumASe L3 first, L1, L5; then historical p234_review_y5x55kcf; no public seed",
+  "initial_half_window_mm": 5,
+  "relative_area_tolerance": 0.2,
+  "trend_seed_half_span_mm": 1.5,
+  "trend_history_steps": 3,
+  "transverse_prediction_error_limit_in_sampling_steps": 1,
+  "min_support_span_mm": 2,
+  "require_posterior_and_anterior": true,
+  "protocol": "Stop each branch at first missing section, relative area change beyond tolerance, or (combined only) transverse increment deviating from median local trend by more than one actual sampling step. Bootstrap the trend from increments between adjacent area-valid sections in central +/-1.5 mm. Hold widths, search and stopping criteria constant.",
+  "groups": {
+    "A": [
+      "original",
+      5
+    ],
+    "B": [
+      "continuous",
+      5
+    ],
+    "C": [
+      "original",
+      2
+    ],
+    "D": [
+      "continuous",
+      2
+    ],
+    "area_control": [
+      "area",
+      5
+    ]
+  },
+  "targets": {
+    "first_contour_complete": true,
+    "first_precision_min": 0.9,
+    "first_recall_min": 0.9,
+    "final_ok": true,
+    "final_axis_error_max_deg": 5,
+    "same_reference_plane_width_error_max_mm": 1,
+    "center_error": "report only"
+  }
+}

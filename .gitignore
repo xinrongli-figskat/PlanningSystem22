@@ -1,0 +1,33 @@
+# runtime and third-party packages (large, not our code)
+runtime/
+site-packages/
+*.exe
+*.int
+
+# patient data and results - never commit
+DICOMDB/
+DICOMDB.nii/
+DICOMDB.nii.gz
+MODELDB/
+result/
+*.pkl
+*.nii
+*.nii.gz
+*.dcm
+*.stl
+*.vtk
+*.inp
+*.odb
+
+# python caches
+__pycache__/
+*.pyc
+*.nbc
+*.nbi
+
+# local Claude Code settings
+.claude/settings.local.json
+
+/public_ct_cache/
+*.mha
+*.mhd
