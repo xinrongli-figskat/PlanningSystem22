@@ -6,6 +6,7 @@ import numpy as np
 import SimpleITK as sitk
 
 from . import features as F
+from .feature_schema import BMD_COLUMNS, FEATURE_COLUMNS
 from .params import load_params, parameter_fingerprint
 from .calibration import LinearCalibration
 from .anatomy.body import _aligned_binary, body_region_from_pedicles
@@ -16,9 +17,6 @@ from .landmarks import junction_offset, find_t_pb
 from .trajectory import Trajectory
 
 FEATURE_VERSION = "1.8.0"
-FEATURE_COLUMNS = ("f1_entry_hu", "f2_transition_hu", "f3_tip_hu", "f4_body_hu",
-                   "f5_thread_hu", "f6_cv", "f7_insert_len_mm",
-                   "f8_fill_ratio", "f9_offset_deg", "f10_age")
 
 
 def geometry_record(volume):
@@ -235,8 +233,8 @@ def extract_features(volume, anatomy, plan, params=None, calib=None, *, age=None
         geometry.pop("violations")
         out.update(geometry)
     if calib is not None:
-        for key in FEATURE_COLUMNS[:5]:
-            out[key[:-3] + "_bmd"] = float(calib.apply(out[key]))
+        for key, calibrated in BMD_COLUMNS.items():
+            out[calibrated] = float(calib.apply(out[key]))
         out["f6_sd_bmd"] = float(calib.slope * out.get("f6_sd_hu", float("nan")))
         out["calibration_fingerprint"] = calib.fingerprint
         out["calibration"] = calib.to_dict()

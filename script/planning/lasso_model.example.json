@@ -1,0 +1,21 @@
+{
+  "model_version": "example-untrained-v1",
+  "is_placeholder": true,
+  "use_bmd": false,
+  "feature_names": [
+    "f1_entry_hu",
+    "f2_transition_hu",
+    "f3_tip_hu",
+    "f4_body_hu",
+    "f5_thread_hu",
+    "f6_cv",
+    "f7_insert_len_mm",
+    "f8_fill_ratio",
+    "f9_offset_deg",
+    "f10_age"
+  ],
+  "scaler_mean": [300.0, 250.0, 200.0, 200.0, 250.0, 0.25, 40.0, 0.75, 5.0, 60.0],
+  "scaler_std": [100.0, 100.0, 100.0, 100.0, 100.0, 0.15, 10.0, 0.15, 5.0, 10.0],
+  "coefficients": [-0.10, -0.12, -0.10, -0.08, -0.15, 0.20, 0.0, 0.0, 0.25, 0.0],
+  "intercept": 0.0
+}
