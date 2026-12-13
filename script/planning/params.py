@@ -48,6 +48,9 @@ def validate_params(params):
     for group, key in (("qc", "min_points"), ("f6", "min_segment_points"),
                        ("f6", "min_segments"), ("safety", "n_ring"), ("localization", "max_iter")):
         number(group, key, integer=True)
+    # Earlier parameter files use check_safety's default 1 mm margin.
+    if "endplate_margin_mm" in params["safety"]:
+        number("safety", "endplate_margin_mm", strict=False)
     if params["safety"]["n_ring"] < 3:
         raise ValueError("safety.n_ring must be at least 3")
     if number("zones", "tip_start_fraction", strict=False) >= 1:

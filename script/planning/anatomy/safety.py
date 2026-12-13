@@ -52,7 +52,11 @@ def check_safety(traj: Trajectory, phi_bone, phi_canal=None, entry_zone: float =
                  wall_margin: float = 0.0, canal_margin: float = 1.0,
                  tip_margin: float = 2.0, axial_step: float = 0.5,
                  n_ring: int = 16, *, pedicle_min_width_mm=None, regions=None,
-                 side_lps=None, head_envelope=None) -> SafetyReport:
+                 side_lps=None, head_envelope=None,
+                 endplate_margin_mm: float = 1.0) -> SafetyReport:
+    if (isinstance(endplate_margin_mm, bool) or not math.isfinite(endplate_margin_mm)
+            or endplate_margin_mm < 0):
+        raise ValueError("endplate_margin_mm must be finite and nonnegative")
     P, t = screw_surface_points(traj, axial_step, n_ring)
     shaft = t > entry_zone
     pb = phi_bone.query(P[shaft])
@@ -87,12 +91,14 @@ def check_safety(traj: Trajectory, phi_bone, phi_canal=None, entry_zone: float =
         valid = (i >= 0) & (j >= 0) & (i < cols) & (j < rows)
         i, j, z = i[valid], j[valid], body[valid, 2]
         gap = np.minimum(z-regions.lower[j, i], regions.upper[j, i]-z) * regions.step
-        if np.any(gap < 1.0 - 1e-8):
+        if np.any(gap < endplate_margin_mm - 1e-8):
             violations.append("endplate")
         elif not len(gap) or not valid.all() or not np.isfinite(gap).all():
             missing.append("endplate")
         facet = regions.facets.get(side_lps)
-        if facet is None:
+        if (not isinstance(facet, np.ndarray) or facet.ndim != 2
+                or facet.shape[1] != 3 or facet.shape[0] == 0
+                or facet.dtype.kind not in "iuf" or not np.isfinite(facet).all()):
             missing.append("facet")
         else:
             # Distance from proxy voxel centres to the solid entry cylinder.

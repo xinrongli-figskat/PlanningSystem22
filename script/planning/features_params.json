@@ -20,6 +20,7 @@
     "wall_margin": 0.0,
     "canal_margin": 1.0,
     "tip_margin": 2.0,
+    "endplate_margin_mm": 1.0,
     "axial_step": 0.5,
     "n_ring": 16
   },
