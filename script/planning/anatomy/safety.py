@@ -1,7 +1,7 @@
 """Distance-based safety constraints for one trajectory (Task 4).
 
-Three constraints are implemented now; endplate and facet constraints need a
-vertebra part segmentation and are left for phase 1.
+The pipeline adds SI endplates, superior facet proxy and inner width.
+Legacy callers without regional inputs only evaluate the original checks.
 
   wall  : max over shaft surface of phi_bone <= -wall_margin   (stays in bone)
   canal : min over screw surface of phi_canal >= canal_margin  (>= 1 mm from canal)
@@ -28,6 +28,8 @@ def screw_surface_points(traj: Trajectory, axial_step: float = 0.5, n_ring: int 
     c, b = axial_frame(traj.direction, up)
     r = traj.diameter / 2.0
     ts = np.arange(0.0, traj.length + 1e-9, axial_step)
+    if ts[-1] < traj.length:
+        ts = np.append(ts, traj.length)
     ang = np.arange(n_ring) * 2.0 * math.pi / n_ring
     ring = r * (np.cos(ang)[:, None] * c[None, :] + np.sin(ang)[:, None] * b[None, :])
     P = traj.entry[None, None, :] + ts[:, None, None] * traj.direction[None, None, :] \
@@ -43,12 +45,14 @@ class SafetyReport:
     min_dist_canal: Optional[float]    # mm; None if no canal field given
     tip_phi_bone: float                # mm at e + (L + tip_margin) a
     violations: List[str] = field(default_factory=list)
+    missing: List[str] = field(default_factory=list)
 
 
 def check_safety(traj: Trajectory, phi_bone, phi_canal=None, entry_zone: float = 3.0,
                  wall_margin: float = 0.0, canal_margin: float = 1.0,
                  tip_margin: float = 2.0, axial_step: float = 0.5,
-                 n_ring: int = 16) -> SafetyReport:
+                 n_ring: int = 16, *, pedicle_min_width_mm=None, regions=None,
+                 side_lps=None, head_envelope=None) -> SafetyReport:
     P, t = screw_surface_points(traj, axial_step, n_ring)
     shaft = t > entry_zone
     pb = phi_bone.query(P[shaft])
@@ -65,4 +69,42 @@ def check_safety(traj: Trajectory, phi_bone, phi_canal=None, entry_zone: float =
     tip_phi = float(phi_bone.query(tip[None, :])[0])
     if not tip_phi < 0:
         violations.append("tip")
-    return SafetyReport(len(violations) == 0, max_pb, min_c, tip_phi, violations)
+    missing = []
+    if pedicle_min_width_mm is not None:
+        if not np.isfinite(pedicle_min_width_mm) or pedicle_min_width_mm <= 0:
+            missing.append("diameter")
+        elif traj.diameter > pedicle_min_width_mm - 1.0:
+            violations.append("diameter")
+    if regions is not None:
+        # Include the axis and intermediate rings across both caps and shaft.
+        axis = traj.entry + t[:, None] * traj.direction
+        radii = np.linspace(0, 1, int(np.ceil(traj.diameter)) + 1)
+        samples = (axis[:, None] + radii[None, :, None] * (P-axis)[:, None]).reshape(-1, 3)
+        xyz = regions.grid.world_to_cindex(samples)
+        body = xyz[xyz[:, 1] >= regions.posterior_limit]
+        i, j = np.rint(body[:, :2]).astype(int).T
+        rows, cols = regions.lower.shape
+        valid = (i >= 0) & (j >= 0) & (i < cols) & (j < rows)
+        i, j, z = i[valid], j[valid], body[valid, 2]
+        gap = np.minimum(z-regions.lower[j, i], regions.upper[j, i]-z) * regions.step
+        if np.any(gap < 1.0 - 1e-8):
+            violations.append("endplate")
+        elif not len(gap) or not valid.all() or not np.isfinite(gap).all():
+            missing.append("endplate")
+        facet = regions.facets.get(side_lps)
+        if facet is None:
+            missing.append("facet")
+        else:
+            # Distance from proxy voxel centres to the solid entry cylinder.
+            delta = facet - traj.entry
+            depth = delta @ traj.direction
+            radial = np.linalg.norm(delta-depth[:, None]*traj.direction, axis=1)
+            axial_gap = depth - np.clip(depth, 0, min(entry_zone, traj.length))
+            distance = np.hypot(axial_gap, np.maximum(0, radial-traj.diameter/2))
+            pad = math.sqrt(3)*regions.step/2
+            if np.any(distance <= pad) or (head_envelope is not None and
+                                           head_envelope(traj, facet, pad)):
+                violations.append("facet")
+    elif pedicle_min_width_mm is not None:
+        missing.extend(["endplate", "facet"])
+    return SafetyReport(not violations and not missing, max_pb, min_c, tip_phi, violations, missing)

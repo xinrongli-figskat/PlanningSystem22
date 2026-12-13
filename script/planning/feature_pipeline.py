@@ -9,13 +9,13 @@ from . import features as F
 from .params import load_params, parameter_fingerprint
 from .calibration import LinearCalibration
 from .anatomy.body import _aligned_binary, body_region_from_pedicles
-from .anatomy.pedicle import localize_pedicles
+from .anatomy.pedicle import localize_pedicles, safety_regions
 from .anatomy.distance_fields import DistanceField
 from .anatomy.safety import check_safety, screw_surface_points
 from .landmarks import junction_offset, find_t_pb
 from .trajectory import Trajectory
 
-FEATURE_VERSION = "1.7.2"
+FEATURE_VERSION = "1.8.0"
 FEATURE_COLUMNS = ("f1_entry_hu", "f2_transition_hu", "f3_tip_hu", "f4_body_hu",
                    "f5_thread_hu", "f6_cv", "f7_insert_len_mm",
                    "f8_fill_ratio", "f9_offset_deg", "f10_age")
@@ -51,6 +51,7 @@ class Anatomy:
     flags: list
     side: str = None
     feature_version: str = FEATURE_VERSION
+    regions: object = None
 
 
 def prepare_anatomy(volume, bone_mask, side=None, params=None, body_roi=None, trace=None, *, diagnostic_initial=None):
@@ -92,7 +93,8 @@ def prepare_anatomy(volume, bone_mask, side=None, params=None, body_roi=None, tr
     from .coords import Volume
     return Anatomy(volume, geometry_record(volume), fingerprint, volume_fingerprint(volume),
                    bone, volume_fingerprint(Volume.from_sitk(bone)), phi_bone, phi_canal,
-                   ped, region, body_values, flags, side)
+                   ped, region, body_values, flags, side,
+                   regions=safety_regions(bone, ped, region))
 
 
 def validate_context(volume, anatomy, params):
@@ -118,12 +120,7 @@ def plan_landmarks(anatomy, plan, params, flags):
     for key in ("axis_exit", "axis_reentry"):
         if axial[key]:
             F._flag(flags, key)
-    requested = plan.side or anatomy.side
-    if anatomy.side is not None and plan.side and plan.side != anatomy.side:
-        raise ValueError("Plan.side differs from prepared anatomy side")
-    choices = [s for s in anatomy.pedicles.sides.values()
-               if s.side_lps == {"L": "left", "R": "right"}.get(requested)]
-    side = choices[0] if len(choices) == 1 and choices[0].status == "ok" else None
+    side = _plan_side(anatomy, plan)
     t_pb = float("nan")
     if side is None:
         F._flag(flags, "pedicle_side_unavailable")
@@ -135,14 +132,27 @@ def plan_landmarks(anatomy, plan, params, flags):
     return axial, t_pb, side
 
 
+def _plan_side(anatomy, plan):
+    requested = plan.side or anatomy.side
+    if anatomy.side is not None and plan.side and plan.side != anatomy.side:
+        raise ValueError("Plan.side differs from prepared anatomy side")
+    choices = [s for s in anatomy.pedicles.sides.values()
+               if s.side_lps == {"L": "left", "R": "right"}.get(requested)]
+    side = choices[0] if len(choices) == 1 and choices[0].status == "ok" else None
+    return side
+
+
 def _supported(volume, points):
     idx = volume.geom.world_to_cindex(points)
     return bool(np.all((idx >= -1e-8) & (idx <= volume.geom.size-1+1e-8)))
 
 
-def geometry_checks(volume, anatomy, plan, t_in, params, flags):
-    out = {"geometry_status": "indeterminate", "wall_min_clearance_mm": float("nan"),
+def geometry_checks(volume, anatomy, plan, t_in, params, flags, *, head_envelope=None):
+    out = {"violations": [], "geometry_status": "indeterminate", "wall_min_clearance_mm": float("nan"),
            "canal_min_distance_mm": float("nan"), "tip_probe_phi_mm": float("nan")}
+    if anatomy.phi_bone is None or anatomy.pedicles is None or not valid_plan(plan):
+        F._flag(flags, "geometry_incomplete")
+        return out
     if not np.isfinite(t_in):
         F._flag(flags, "geometry_no_entry")
         return out
@@ -150,11 +160,6 @@ def geometry_checks(volume, anatomy, plan, t_in, params, flags):
     cfg = dict(params["safety"])
     cfg["entry_zone"] += t_in
     points, t = screw_surface_points(traj, cfg["axial_step"], cfg["n_ring"])
-    # Surface sampler predates 1.7 and may stop just short of L. Check an
-    # explicit terminal ring too so a non-multiple length cannot hide the tip.
-    ring, _ = screw_surface_points(Trajectory(plan.tip, plan.axis, 0., plan.outer_diameter),
-                                   cfg["axial_step"], cfg["n_ring"])
-    points = np.vstack((points, ring))
     probe = plan.entry + (plan.length+cfg["tip_margin"])*plan.axis
     if not _supported(volume, np.vstack((points, probe))):
         F._flag(flags, "geometry_out_of_bounds")
@@ -162,32 +167,29 @@ def geometry_checks(volume, anatomy, plan, t_in, params, flags):
     if anatomy.phi_canal is not None and not _supported(anatomy.phi_canal.volume, points):
         F._flag(flags, "canal_out_of_bounds")
         return out
-    report = check_safety(traj, anatomy.phi_bone, anatomy.phi_canal, **cfg)
-    # Add terminal ring to metrics and decisions from the legacy checker.
-    terminal_bone = anatomy.phi_bone.query(ring)
-    shaft_exists = bool(np.any(t > cfg["entry_zone"]) or plan.length > cfg["entry_zone"])
-    maximum = report.max_phi_bone_shaft
-    if plan.length > cfg["entry_zone"]:
-        maximum = max(maximum, float(terminal_bone.max())) if np.isfinite(maximum) else float(terminal_bone.max())
-    out["wall_min_clearance_mm"] = -maximum
+    side = _plan_side(anatomy, plan)
+    width = (F.pedicle_min_width(side, "inner")
+             if side and side.width_inscribed_inner is not None else float("nan"))
+    regions = getattr(anatomy, "regions", None)
+    if not hasattr(anatomy, "regions") and side is not None:
+        regions = safety_regions(anatomy.bone_mask, anatomy.pedicles, anatomy.body_region)
+    report = check_safety(traj, anatomy.phi_bone, anatomy.phi_canal, **cfg,
+                          pedicle_min_width_mm=width, regions=regions,
+                          side_lps=side.side_lps if side else None, head_envelope=head_envelope)
+    out["wall_min_clearance_mm"] = -report.max_phi_bone_shaft
     out["tip_probe_phi_mm"] = report.tip_phi_bone
-    canal = report.min_dist_canal
-    if anatomy.phi_canal is not None:
-        canal = min(canal, float(anatomy.phi_canal.query(ring).min()))
-        out["canal_min_distance_mm"] = canal
-    violations = []
-    if shaft_exists and maximum > -cfg["wall_margin"]:
-        violations.append("wall")
-    if canal is not None and canal < cfg["canal_margin"]:
-        violations.append("canal")
-    if report.tip_phi_bone >= 0:
-        violations.append("tip_probe")
-    for reason in violations:
-        F._flag(flags, "geometry_" + reason)
-    if anatomy.phi_canal is None or not shaft_exists or not np.isfinite(maximum):
+    if report.min_dist_canal is not None:
+        out["canal_min_distance_mm"] = report.min_dist_canal
+    out["violations"] = report.violations
+    for reason in report.violations:
+        F._flag(flags, "geometry_" + ("tip_probe" if reason == "tip" else reason))
+    for reason in report.missing:
+        F._flag(flags, "geometry_" + reason + "_unavailable")
+    if report.missing or not np.isfinite([out["canal_min_distance_mm"],
+                                          report.max_phi_bone_shaft, report.tip_phi_bone]).all():
         F._flag(flags, "geometry_incomplete")
     else:
-        out["geometry_status"] = "flagged" if violations else "pass"
+        out["geometry_status"] = "pass" if report.ok else "flagged"
     return out
 
 
@@ -228,7 +230,10 @@ def extract_features(volume, anatomy, plan, params=None, calib=None, *, age=None
                                        if side else None, side.axis if side else None))
         out.update(axial)
         out["t_pb_mm"] = float(t_pb)
-        out.update(geometry_checks(volume, anatomy, plan, t_in, p, flags))
+        geometry = geometry_checks(volume, anatomy, plan, t_in, p, flags)
+        # The fixed CSV schema records individual violations through qc_flags.
+        geometry.pop("violations")
+        out.update(geometry)
     if calib is not None:
         for key in FEATURE_COLUMNS[:5]:
             out[key[:-3] + "_bmd"] = float(calib.apply(out[key]))

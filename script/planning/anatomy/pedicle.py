@@ -677,3 +677,66 @@ def localize_pedicles(mask_img, ct_img=None, spacing: float = 0.5,
     elif any(s.status != "ok" for s in result.sides.values()):
         result.status = "partial"
     return result
+
+
+@dataclass
+class SafetyRegions:
+    grid: CTGeometry
+    lower: np.ndarray
+    upper: np.ndarray
+    posterior_limit: float
+    facets: dict
+    step: float
+
+
+def safety_regions(bone, pedicles, body):
+    """Local SI column limits and per-side superior posterior bone proxies."""
+    frame = pedicles.frame
+    if frame is None or body is None or bone is None:
+        return None
+    if "bone_touches_image_boundary" in body.flags or "empty_body_region" in body.flags:
+        return None
+    axes = np.column_stack((frame.lr, frame.ap, frame.si))
+    center = frame.canal_center
+    world = _mask_world_points(Volume.from_sitk(bone))
+    if not len(world):
+        return None
+    local = (world - center) @ axes
+    step = 0.5
+    extent = 2 * (np.ceil(np.max(np.abs(local), axis=0)) + 2)
+    grid = resample_to_frame(bone, center, axes, extent, step)
+    mask = grid.array > 0
+    # Use the junction plane, not the eroded F4 ROI surface.
+    if body.plane_origin is not None:
+        boundary = (body.plane_origin - center) @ frame.ap
+    elif getattr(body, "mask", None) is not None:
+        roi = _mask_world_points(Volume.from_sitk(body.mask))
+        if not len(roi):
+            return None
+        boundary = ((roi - center) @ frame.ap).min()
+    else:
+        return None
+    if not np.isfinite(boundary):
+        return None
+    limit = (boundary - grid.coord(1)[0]) / step
+    lower = mask.argmax(axis=0) - 0.5
+    upper = len(mask) - 0.5 - mask[::-1].argmax(axis=0)
+    lower[~mask.any(axis=0)] = np.nan
+    facets = {}
+    for side in pedicles.sides.values():
+        if side.status != "ok" or side.isthmus_center is None:
+            continue
+        width, height = side.width_transverse, side.height
+        if not (np.isfinite([width, height]).all() and min(width, height) > 0):
+            continue
+        u, v, w = (side.isthmus_center - center) @ axes
+        # Heuristic only: within one transverse width of the isthmus,
+        # posterior to it and above its superior rim, on the same side.
+        lateral = grid.coord(0)
+        ii = np.flatnonzero((abs(lateral-u) <= width) & (lateral*u > 0))
+        jj = np.flatnonzero(grid.coord(1) <= v)
+        kk = np.flatnonzero(grid.coord(2) >= w + height/2)
+        k, j, i = np.nonzero(mask[np.ix_(kk, jj, ii)])
+        if len(i):
+            facets[side.side_lps] = grid.local_to_world(np.column_stack((ii[i], jj[j], kk[k])))
+    return SafetyRegions(grid.geom, lower, upper, limit, facets, step)
