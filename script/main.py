@@ -45,4 +45,7 @@ app.setWindowIcon(QIcon('./icon/BJUT.png'))
 main_app = MainWindow()
 splash.finish(main_app)  # 隐藏启动界面
 splash.deleteLater()
+if sys.argv[1:2] == ["--verify-optimization"]:
+    from tests.verify_optimization_gui import schedule_check
+    schedule_check(main_app)
 sys.exit(app.exec_())

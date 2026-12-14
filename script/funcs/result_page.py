@@ -1,7 +1,7 @@
 from PyQt5.QtWidgets import (QWidget,
                              QLabel,
                              QTreeView,
-                             QPushButton)
+                             QPushButton, QVBoxLayout, QScrollArea)
 from PyQt5.QtCore import Qt, QModelIndex, pyqtSignal
 from PyQt5.QtGui import QStandardItemModel, QStandardItem
 import pyvista as pv
@@ -10,6 +10,88 @@ from pyvistaqt import QtInteractor
 import funcs.qt_objects as QtO
 import qtawesome as qta
 from funcs.review_inputs import REVIEW_ROOT, list_reviews
+
+
+def _risk(value):
+    return "未评分" if value is None else f"{value:.2%}"
+
+
+class RiskCard(QWidget):
+    """Shared by planning and results. The optimization session owns both cards."""
+
+    def __init__(self):
+        super().__init__()
+        box = QVBoxLayout(self)
+        box.setSpacing(10)
+        title = QLabel("风险优化对比")
+        title.setStyleSheet("font-size:20px;font-weight:bold")
+        self.notice = QLabel()
+        self.notice.setStyleSheet("color:#ffca65;font-weight:bold")
+        self.risks = QLabel()
+        self.risks.setStyleSheet("font-size:19px;font-weight:bold")
+        self.details = QLabel()
+        self.apply = QPushButton("一键应用优化方案")
+        self.restore = QPushButton("恢复经验方案")
+        self.navigate = QPushButton()
+        for item in (title, self.notice, self.risks, self.details,
+                     self.apply, self.restore, self.navigate):
+            if isinstance(item, QLabel):
+                item.setWordWrap(True)
+                item.setTextFormat(Qt.PlainText)
+            box.addWidget(item)
+        box.addStretch()
+        self.hide()
+
+    def present(self, result, synthetic, applied):
+        p, q = result.empirical, result.selected
+        status = {"grid_selected": "已应用" if applied else "方案预览",
+                  "no_improvement": "无改善，保留经验方案",
+                  "no_safe_candidate": "没有通过硬约束的候选",
+                  "no_scorable_candidate": "通过硬约束的候选均无法评分"}[result.status]
+        tag = "合成体模 · " if synthetic else ""
+        tag += "未训练占位模型 · " if result.is_placeholder else ""
+        self.notice.setText(tag + "仅供研究\n" + result.model_version)
+        self.risks.setText(f"{_risk(p.risk)}   →   {_risk(result.risk_optimized) if q else '无方案'}")
+        state = {"pass": "通过", "flagged": "未通过", "indeterminate": "无法判定"}
+        base = "经验（黄）" if result.status == "grid_selected" and not applied else "经验"
+        lines = [f"{p.plan.level}  {p.plan.side}   ·   {status}",
+                 base + "  " + state[p.geometry_status] + "  " + ", ".join(p.violations),
+                 f"原规格  Ø {p.plan.outer_diameter:.2f} × {p.plan.length:.2f} mm"]
+        if p.risk_error:
+            lines.append(p.risk_error)
+        if p.geometry_status == "indeterminate":
+            lines.append(p.qc_flags)
+        if q:
+            label = "优化（绿）" if q is not p else "保留经验"
+            lines.append(f"{label}  {state[q.geometry_status]}")
+            change = result.risk_reduction_absolute
+            relative = result.risk_reduction_relative
+            lines.extend(["", "绝对降幅   " + (f"{100*change:+.3f} 个百分点" if change is not None else "—"),
+                          "相对降幅   " + (f"{relative:+.2%}" if relative is not None else "—"),
+                          f"入点偏移   {result.entry_offset_mm:.2f} mm",
+                          "LPS  (" + ", ".join(f"{n:+.2f}" for n in result.entry_offset_vector_mm) + ") mm",
+                          f"内倾 Δθy   {result.delta_theta_y_deg:+.2f}°",
+                          f"头尾 Δθx   {result.delta_theta_x_deg:+.2f}°",
+                          f"选用规格   Ø {q.plan.outer_diameter:g} × {q.plan.length:.2f} mm"])
+        if q and q.qc_flags:
+            lines.append(q.qc_flags)
+        if result.status == "no_improvement":
+            best = result.grid_best
+            lines.append(f"网格最优 {_risk(best.risk)}，降幅 {100*(p.risk-best.risk):+.3f} 个百分点")
+        c = result.counts
+        lines.extend(["", f"候选 {c.total}   通过 {c.safe}   评分 {c.scored}"])
+        if c.score_errors:
+            lines.append(next(iter(c.score_errors)))
+        if result.status == "grid_selected":
+            lines.append("绿色外径包络为参数化示意模型")
+            if result.is_placeholder and not synthetic:
+                lines.append("占位模型仅允许在体模上应用")
+        self.details.setText("\n".join(lines))
+        self.apply.setVisible(not applied and result.status == "grid_selected")
+        self.apply.setEnabled(q is not None and q.geometry_status == "pass" and
+                              (synthetic or not result.is_placeholder))
+        self.restore.setVisible(applied)
+        self.show()
 
 
 class ResultPage(QWidget):
@@ -63,6 +145,14 @@ class ResultPage(QWidget):
                         self.resultList, self.viewResultInImageViewBtn, self.clearBtn])
         hlayout = QtO.new_layout(self, "H")
         QtO.add_widgets(hlayout, [resultListGroup, showWidget])
+        self.riskCard = RiskCard()
+        self.riskCard.navigate.setText("返回三维对比")
+        self.riskPane = QScrollArea()
+        self.riskPane.setWidgetResizable(True)
+        self.riskPane.setFixedWidth(344)
+        self.riskPane.setWidget(self.riskCard)
+        self.riskPane.hide()
+        hlayout.addWidget(self.riskPane)
         self.selectedResultXYComp = None
 
         self.refreshReviews()

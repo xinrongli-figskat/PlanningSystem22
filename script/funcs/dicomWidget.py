@@ -23,9 +23,21 @@ class DicomWidget(QFrame):
         self.setStyleSheet("background-color:cyan;")
         self.m_pressIndex = [0.0, 0.0, 0.0]
         self.img = None
+        self.contours = []
 
     def setup_screen(self, img:vtk.vtkImageData):
-        self.img = img  # 不能仅仅传递引用！
+        self.clear_comparison()
+        if self.image_viewer is not None:
+            self.iren.RemoveObserver(self.key_observer)
+            self.ren_win.RemoveRenderer(self.image_viewer.GetRenderer())
+        # vtkImageViewer2 slices are axis-aligned in index space. Keep the
+        # physical CT intact for LPS conversion even with oblique acquisitions.
+        self.physical_image = img
+        self.img = vtk.vtkImageData()
+        self.img.ShallowCopy(img)
+        aligned = vtk.vtkMatrix3x3()
+        aligned.Identity()
+        self.img.SetDirectionMatrix(aligned)
         self.image_viewer = vtk.vtkImageViewer2()
         # self.image_viewer = vtk.vtkResliceImageViewer()
         # self.image_viewer.SetResliceModeToAxisAligned()
@@ -49,7 +61,7 @@ class DicomWidget(QFrame):
         self.iren = self.image_viewer.GetRenderWindow().GetInteractor()
         self.interactorStyle = vtk.vtkInteractorStyleImage()
         self.iren.SetInteractorStyle(self.interactorStyle)
-        self.iren.AddObserver('KeyPressEvent', self.keypress_callback, 1.0)
+        self.key_observer = self.iren.AddObserver('KeyPressEvent', self.keypress_callback, 1.0)
 
         self.image_viewer.SetSlice(round(self.image_viewer.GetSliceMax()/2))
 
@@ -101,6 +113,51 @@ class DicomWidget(QFrame):
         if self.Orientation == "XY":
             camera = self.image_viewer.GetRenderer().GetActiveCamera()
             camera.SetRoll(180)  # 上下反转
+
+    def clear_comparison(self):
+        if self.contours:
+            for actor, _, _ in self.contours:
+                self.image_viewer.GetRenderer().RemoveActor2D(actor)
+            self.contours = []
+            self.image_viewer.Render()
+
+    def show_comparison(self, meshes, focus):
+        """Contours of the physical screws at the current CT index, above the image."""
+        self.clear_comparison()
+        axis = self.image_viewer.GetSliceOrientation()
+        index = [0.] * 3
+        self.physical_image.TransformPhysicalPointToContinuousIndex(focus, index)
+        self.image_viewer.SetSlice(int(round(index[axis])))
+        # Fit the slice after changing from the single-plotter view to the grid.
+        self.image_viewer.GetRenderer().ResetCamera()
+        # Map LPS to the axis-aligned display using CT direction, origin and spacing.
+        matrix = vtk.vtkMatrix4x4()
+        vtk.vtkMatrix4x4.Multiply4x4(self.img.GetIndexToPhysicalMatrix(),
+                                   self.physical_image.GetPhysicalToIndexMatrix(), matrix)
+        transform = vtk.vtkTransform()
+        transform.SetMatrix(matrix)
+        for mesh, color, width in meshes:
+            display = vtk.vtkTransformPolyDataFilter()
+            display.SetTransform(transform)
+            display.SetInputData(mesh)
+            plane = vtk.vtkPlane()
+            plane.SetNormal(*(int(i == axis) for i in range(3)))
+            cut = vtk.vtkCutter()
+            cut.SetInputConnection(display.GetOutputPort())
+            cut.SetCutFunction(plane)
+            coords = vtk.vtkCoordinate()
+            coords.SetCoordinateSystemToWorld()
+            mapper = vtk.vtkPolyDataMapper2D()
+            mapper.SetTransformCoordinate(coords)
+            mapper.SetInputConnection(cut.GetOutputPort())
+            mapper.ScalarVisibilityOff()
+            actor = vtk.vtkActor2D()
+            actor.SetMapper(mapper)
+            actor.GetProperty().SetColor(*color)
+            actor.GetProperty().SetLineWidth(width)
+            self.image_viewer.GetRenderer().AddActor2D(actor)
+            self.contours.append((actor, plane, cut))
+        self.updateMsg()
 
     def setup_screwOnImage(self, screwActor, point):
         if self.image_viewer is None:
@@ -198,6 +255,12 @@ class DicomWidget(QFrame):
         self.updateMsg()
 
     def updateMsg(self):
+        if self.contours:
+            axis = self.image_viewer.GetSliceOrientation()
+            origin = list(self.img.GetOrigin())
+            origin[axis] += self.img.GetSpacing()[axis] * self.image_viewer.GetSlice()
+            for _, plane, _ in self.contours:
+                plane.SetOrigin(*origin)
         slice_msg = f"{self.image_viewer.GetSlice()} / {self.image_viewer.GetSliceMax()}"
         self.slice_text_mapper.SetInput(slice_msg)
         self.image_viewer.Render()
@@ -215,5 +278,5 @@ class MyVTKRenderWindowInteractor(QVTKRenderWindowInteractor):
         return super().mousePressEvent(event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        # self.parent().wheelEvent(event)
-        return
+        self.parent().wheelEvent(event)
+        event.accept()

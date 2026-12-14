@@ -41,6 +41,7 @@ class ImageViewPage(QWidget):
     sendChartDataSignal = pyqtSignal(str, tuple, np.ndarray, np.ndarray)
     showDegAndPointSignal = pyqtSignal(tuple, list)
     manualCalcResultSignal = pyqtSignal(str)
+    planningReset = pyqtSignal()
 
     def __init__(self, review_root=REVIEW_ROOT):
         super().__init__()
@@ -111,6 +112,8 @@ class ImageViewPage(QWidget):
         self.reviewButton.clicked.connect(self.showCurrentReview)
         footer.addWidget(self.reviewStatus, 1)
         footer.addWidget(self.reviewButton)
+        self.planningFooter = footer
+        self.planningLayout = hlayout
         viewport.addLayout(footer)
         self.reviewPanel = ScrewReviewPanel(self, review_root)
         self.reviewStack.addWidget(self.reviewPanel)
@@ -182,6 +185,7 @@ class ImageViewPage(QWidget):
         self.updateReviewBar()
 
     def invalidateReview(self):
+        self.planningReset.emit()
         self._reviewPoint = None
         self._reviewRevision += 1
         self._reviewScrewBound = False
@@ -216,9 +220,12 @@ class ImageViewPage(QWidget):
         self.invalidateReview()
         self.leftBar.pointPicked = []
         self.leftBar.insertPositionCordLabel.setText("待选择入点")
+        if getattr(self, "sitk_image", None) is not None and self.sitk_image is not sitk_image:
+            self.boneNeedsReload = True
         self.sitk_image = sitk_image
         self.updateReviewBar()
-        self.leftBar.setMetaData(metaData)
+        self.syntheticCase = bool(len(metaData) and metaData[0] == "synthetic")
+        self.leftBar.setMetaData(list(metaData) + [""] * max(0, 3-len(metaData)))
         vtk_image = sitk2vtk(sitk_image)
         self.leftBar.setInputImg(vtk_image)
         self.imageOrigin = vtk_image.GetOrigin()
@@ -244,6 +251,7 @@ class ImageViewPage(QWidget):
     def loadModeltoView(self, model: pv.PolyData):
         self.invalidateReview()
         self.boneModel = model
+        self.boneNeedsReload = False
         if self.boneModelActor is not None:
             self.pl.remove_actor(self.boneModelActor)
         self.boneModelActor = self.pl.add_mesh(model, color='tan', opacity=0.6)
@@ -1038,7 +1046,7 @@ CT spacing：{ct_spacing}
         Length = self.screwLength
         if animation:
             t = interval/Length
-            for i in range(0, Length+1):
+            for i in np.linspace(0, Length, int(round(Length))+1):
                 self.screwCon.drive_screw(i)
                 self.pl.render()
                 time.sleep(t)
@@ -1050,7 +1058,7 @@ CT spacing：{ct_spacing}
         Length = self.screwLength
         if animation:
             t = interval/Length
-            for i in range(Length, -1, -1):
+            for i in np.linspace(Length, 0, int(round(Length))+1):
                 self.screwCon.drive_screw(i)
                 self.pl.render()
                 time.sleep(t)

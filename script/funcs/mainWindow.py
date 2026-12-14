@@ -9,6 +9,7 @@ from funcs.left_menu import LeftMenu
 from funcs.data_load_page import DataLoadPage
 from funcs.review_inputs import REVIEW_ROOT
 from funcs.result_page import ResultPage
+from funcs.optimization_panel import OptimizationPanel
 from funcs.imageView_page import ImageViewPage
 from funcs.titleBarWidget import QCustomTitleBar
 
@@ -53,6 +54,7 @@ class MainWindow(QMainWindow):
         self.centralLayout = QtO.new_layout(
             self.centerWidget, "H", no_spacing=True)
         QtO.add_widgets(self.centralLayout, [self.leftMenu, self.pageStack])
+        self.optimization = OptimizationPanel(self)
         self.setup_MenuBar_ToolBar()
         titleBar = QCustomTitleBar(self)
         self.titleBarHeight = titleBar.DEFAULT_TITILE_BAR_HEIGHT
@@ -252,6 +254,11 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QEvent) -> None:
         """Manage the close event."""
+        if self.optimization.job:
+            from PyQt5.QtWidgets import QMessageBox
+            QMessageBox.information(self, "轨迹优化", "优化正在运行，请在完成后关闭。")
+            event.ignore()
+            return
         if self.page2.reviewPanel.job:
             from PyQt5.QtWidgets import QMessageBox
             QMessageBox.information(self, "钉道复核", "当前复核任务正在写入，请在完成后关闭。")
